@@ -1,0 +1,83 @@
+# TEMPLATE - Automated versioning, changelog and release
+# release-please opens a release PR from conventional commits; merging it tags,
+# creates the GitHub Release, and (optionally) publishes.
+# Adapt: release-type (node|python|rust|go|simple|php|java...), and the publish step.
+#
+# Attribution: release commits are authored by the repo owner or a release bot.
+# Never add AI co-author trailers or tool footers to release commits or notes.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false # never cancel a release mid-flight
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write # npm provenance / PyPI trusted publishing
+    steps:
+      # Using a GitHub App token (instead of GITHUB_TOKEN) makes the release commit
+      # trigger downstream workflows such as deploy. Omit if that is not needed.
+      # - uses: actions/create-github-app-token@v1
+      #   id: app-token
+      #   with:
+      #     app-id: ${{ vars.RELEASE_APP_ID }}
+      #     private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - uses: googleapis/release-please-action@v4 # pin to SHA in real use
+        id: release
+        with:
+          release-type: node
+          # token: ${{ steps.app-token.outputs.token }}
+
+      - uses: actions/checkout@v4
+        if: ${{ steps.release.outputs.release_created }}
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: ${{ steps.release.outputs.release_created }}
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+
+      - run: npm ci
+        if: ${{ steps.release.outputs.release_created }}
+
+      - run: npm run build --if-present
+        if: ${{ steps.release.outputs.release_created }}
+
+      - name: Verify package contents before publishing
+        if: ${{ steps.release.outputs.release_created }}
+        run: npm pack --dry-run
+
+      - name: Publish to npm with provenance
+        if: ${{ steps.release.outputs.release_created }}
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Summary
+        if: ${{ steps.release.outputs.release_created }}
+        run: |
+          echo "Released ${{ steps.release.outputs.tag_name }}" >> "$GITHUB_STEP_SUMMARY"
+# PyPI variant - trusted publishing, no token required:
+#   - uses: pypa/gh-action-pypi-publish@release/v1
+#     with: { packages-dir: dist/ }
+#   (configure the publisher at pypi.org: project -> Publishing -> GitHub)
+#
+# crates.io variant:
+#   - run: cargo publish --locked
+#     env: { CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }} }

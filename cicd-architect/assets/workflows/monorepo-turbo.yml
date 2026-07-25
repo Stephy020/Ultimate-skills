@@ -1,0 +1,110 @@
+# TEMPLATE - Monorepo CI with affected-only builds (Turborepo; Nx variant in comments)
+# Adapt: package manager, task names, and remote cache provider.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }} # remote cache; omit for local-only cache
+  TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  affected:
+    name: Affected tasks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history so the affected-since base resolves
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4 # pin to SHA in real use
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Determine base ref
+        id: base
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "sha=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Lint, typecheck, test, build (affected only)
+        run: |
+          pnpm turbo run lint typecheck test build \
+            --filter="...[${{ steps.base.outputs.sha }}]" \
+            --cache-dir=.turbo
+
+      # Nx equivalent:
+      #   pnpm nx affected -t lint typecheck test build --base=${{ steps.base.outputs.sha }} --parallel=3
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: turbo-logs
+          path: .turbo/runs/
+          retention-days: 5
+
+  # Split e2e out so a slow suite does not block fast feedback.
+  e2e:
+    name: E2E (affected apps)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: [affected]
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4 # pin to SHA in real use
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm turbo run e2e --filter="...[origin/main]"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: "**/playwright-report/"
+          retention-days: 7
+
+  ci:
+    name: ci
+    if: always()
+    needs: [affected, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "all checks passed"

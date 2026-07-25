@@ -1,0 +1,144 @@
+# TEMPLATE - Preview on PR, production on main
+# Adapt: replace the Vercel steps with the real target (see references/deploy-targets.md).
+# Production is gated by a GitHub environment - configure required reviewers there:
+#   gh api -X PUT repos/{owner}/{repo}/environments/production
+name: Deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # Requires ci.yml to declare `on: workflow_call:` (node-ci.yml does).
+  # If CI runs as its own workflow instead, delete this job, drop `needs: [ci]`,
+  # and make the CI check required in branch protection so deploys cannot outrun it.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  preview:
+    name: Preview
+    needs: [ci]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    environment:
+      name: preview
+      url: ${{ steps.deploy.outputs.url }}
+    concurrency:
+      group: preview-${{ github.event.number }}
+      cancel-in-progress: true
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - run: npm i -g vercel@latest
+
+      - run: vercel pull --yes --environment=preview --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      - run: vercel build --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      - id: deploy
+        run: echo "url=$(vercel deploy --prebuilt --token="$VERCEL_TOKEN")" >> "$GITHUB_OUTPUT"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      - name: Smoke test the preview
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "${{ steps.deploy.outputs.url }}") || code=000
+            [ "$code" = "200" ] && break
+            sleep 5
+          done
+          [ "$code" = "200" ] || { echo "preview unhealthy: $code"; exit 1; }
+
+      - uses: marocchino/sticky-pull-request-comment@v2 # pin to SHA in real use
+        with:
+          header: preview
+          message: |
+            Preview: ${{ steps.deploy.outputs.url }}
+            Commit: `${{ github.sha }}`
+
+  production:
+    name: Production
+    needs: [ci]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://example.com
+    concurrency:
+      group: deploy-production # queue deploys; never cancel one mid-flight
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run database migrations
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - run: npm i -g vercel@latest
+
+      - run: vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      - run: vercel build --prod --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      - id: deploy
+        run: echo "url=$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN")" >> "$GITHUB_OUTPUT"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      - name: Smoke test production
+        id: smoke
+        run: |
+          set -euo pipefail
+          code=000
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://example.com/healthz") || code=000
+            [ "$code" = "200" ] && break
+            sleep 5
+          done
+          [ "$code" = "200" ] || { echo "health check failed: $code"; exit 1; }
+          curl -sSI https://example.com | grep -qi 'strict-transport-security' \
+            || echo "::warning::HSTS header missing on production"
+
+      - name: Roll back on failed smoke test
+        if: failure() && steps.smoke.outcome == 'failure'
+        run: vercel rollback --yes --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Deploy"
+            echo "- commit: \`${{ github.sha }}\`"
+            echo "- url: ${{ steps.deploy.outputs.url }}"
+            echo "- rollback: \`vercel rollback\`"
+          } >> "$GITHUB_STEP_SUMMARY"

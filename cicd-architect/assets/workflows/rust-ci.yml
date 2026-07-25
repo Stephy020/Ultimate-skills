@@ -1,0 +1,78 @@
+# TEMPLATE - Rust CI
+# Adapt: toolchain channel, feature flags, and whether cross-platform builds matter.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  check:
+    name: Format & clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable # pin to SHA in real use
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2 # pin to SHA in real use
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Applications: ubuntu-latest only. Published crates: keep all three.
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable # pin to SHA in real use
+      - uses: Swatinem/rust-cache@v2 # pin to SHA in real use
+      - run: cargo build --locked --all-features
+      - run: cargo test --locked --all-features
+      - name: Check the lockfile is current
+        run: cargo update --locked --dry-run
+
+  audit:
+    name: cargo-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable # pin to SHA in real use
+      - uses: Swatinem/rust-cache@v2 # pin to SHA in real use
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --deny warnings
+
+  ci:
+    name: ci
+    if: always()
+    needs: [check, test, audit]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "all checks passed"
