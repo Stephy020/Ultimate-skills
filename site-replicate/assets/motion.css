@@ -1,0 +1,279 @@
+/* Motion primitives - scroll reveal, marquee, parallax, header, hover, text mask.
+ *
+ * Pairs with scroll-reveal.js. Depends on the motion tokens in tokens.css
+ * (--dur-*, --ease-*); each rule falls back if those are absent.
+ *
+ * Replace the default durations and easings with the values measured from the
+ * reference. Every effect here has a reduced-motion answer at the bottom of
+ * its block - do not delete those.
+ */
+
+/* ========================================================================
+   Scroll reveal
+   ======================================================================== */
+
+[data-reveal] {
+  opacity: 0;
+  transform: translate3d(var(--reveal-x, 0), var(--reveal-y, 24px), 0)
+             scale(var(--reveal-scale, 1));
+  transition:
+    opacity   var(--dur-reveal, 600ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--dur-reveal, 600ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  transition-delay: var(--reveal-delay, 0ms);
+  will-change: opacity, transform;
+}
+
+[data-reveal].is-revealed {
+  opacity: 1;
+  transform: none;
+}
+
+/* drop the compositor hint once the element has landed (set by the script) */
+[data-reveal].is-settled { will-change: auto; }
+
+/* direction variants - match what the reference actually does.
+   Side-by-side sections usually enter from the side they sit on. */
+[data-reveal="up"]    { --reveal-y: 24px; }
+[data-reveal="down"]  { --reveal-y: -24px; }
+[data-reveal="left"]  { --reveal-x: -32px; --reveal-y: 0; }   /* enters from the left */
+[data-reveal="right"] { --reveal-x: 32px;  --reveal-y: 0; }   /* enters from the right */
+[data-reveal="fade"]  { --reveal-y: 0; }
+[data-reveal="zoom"]  { --reveal-y: 0; --reveal-scale: 0.96; }
+
+/* Anything above the fold must not depend on JS to become visible. */
+.no-js [data-reveal],
+[data-reveal][data-reveal-critical] { opacity: 1; transform: none; }
+
+/* ========================================================================
+   Text reveal by mask - each LINE slides up out of an overflow-hidden box.
+   Split by line, never by character.
+   ======================================================================== */
+
+.line-mask { overflow: hidden; display: block; }
+
+.line-mask > span {
+  display: block;
+  transform: translateY(110%);
+  transition: transform 800ms var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  transition-delay: var(--reveal-delay, 0ms);
+}
+
+.is-revealed .line-mask > span,
+.line-mask.is-revealed > span { transform: none; }
+
+/* ========================================================================
+   Marquee - continuous right-to-left strip (logos, testimonials, tickers).
+   Duplicate the group EXACTLY twice and translate -50%, or the loop jumps.
+   Mark the duplicate aria-hidden="true".
+   ======================================================================== */
+
+.marquee {
+  overflow: hidden;
+  /* the edge fade is on nearly every well-made marquee */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+          mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+
+.marquee__track {
+  display: flex;
+  width: max-content;
+  animation: marquee-x var(--marquee-duration, 40s) linear infinite;
+}
+
+.marquee__group {
+  display: flex;
+  align-items: center;
+  gap: var(--marquee-gap, var(--space-7, 3rem));
+  padding-right: var(--marquee-gap, var(--space-7, 3rem));
+  flex-shrink: 0;
+  margin: 0;
+  list-style: none;
+}
+
+@keyframes marquee-x {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-50%, 0, 0); }
+}
+
+/* left-to-right: same animation, reversed */
+.marquee[data-direction="right"] .marquee__track { animation-direction: reverse; }
+
+.marquee[data-pause-on-hover]:hover .marquee__track,
+.marquee[data-pause-on-hover]:focus-within .marquee__track { animation-play-state: paused; }
+
+/* vertical variant */
+.marquee--vertical { }
+.marquee--vertical .marquee__track { flex-direction: column; width: auto; animation-name: marquee-y; }
+.marquee--vertical .marquee__group { flex-direction: column; }
+.marquee--vertical {
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 8%, #000 92%, transparent);
+          mask-image: linear-gradient(180deg, transparent, #000 8%, #000 92%, transparent);
+}
+@keyframes marquee-y {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(0, -50%, 0); }
+}
+
+/* ========================================================================
+   Parallax - native scroll-driven timeline where supported, JS fallback
+   in scroll-reveal.js otherwise. Ratios: background 0.1-0.3, accents
+   0.05-0.15. Above ~0.4 reads as broken.
+   ======================================================================== */
+
+@supports (animation-timeline: view()) {
+  [data-parallax] {
+    animation: parallax-drift linear both;
+    animation-timeline: view();
+    animation-range: entry 0% exit 100%;
+  }
+  @keyframes parallax-drift {
+    from { transform: translate3d(0, calc(var(--parallax-range, 8%) * -1), 0); }
+    to   { transform: translate3d(0, var(--parallax-range, 8%), 0); }
+  }
+}
+
+/* ========================================================================
+   Sticky header - background, border, height, hide-on-scroll-down.
+   Enable only the behaviors the reference actually has.
+   ======================================================================== */
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header, 50);
+  background: transparent;
+  border-bottom: 1px solid transparent;
+  transition:
+    background-color var(--dur, 240ms) var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+    border-color     var(--dur, 240ms) var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+    height           var(--dur, 240ms) var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+    transform        var(--dur, 240ms) var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1));
+}
+
+.site-header.is-scrolled {
+  background: color-mix(in oklch, var(--bg) 82%, transparent);
+  border-bottom-color: var(--border);
+}
+
+/* only if the reference uses it - backdrop-filter is expensive on low-end GPUs */
+.site-header[data-blur].is-scrolled {
+  -webkit-backdrop-filter: saturate(1.4) blur(12px);
+          backdrop-filter: saturate(1.4) blur(12px);
+}
+
+.site-header[data-hide-on-scroll].is-hidden { transform: translateY(-100%); }
+
+.site-header[data-shrink].is-scrolled { height: var(--header-height-scrolled, 56px); }
+
+/* ========================================================================
+   Hover and press states. Read the real magnitudes off the reference -
+   a 1px lift and a 4px lift look different.
+   ======================================================================== */
+
+.btn {
+  transition:
+    background-color var(--dur-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color            var(--dur-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform        var(--dur-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow       var(--dur-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.btn:hover  { background-color: var(--accent-hover); transform: translateY(-1px); }
+.btn:active { transform: translateY(0); transition-duration: 60ms; }
+
+.card {
+  transition:
+    border-color var(--dur, 240ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform    var(--dur, 240ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.card:hover, .card:focus-within {
+  border-color: var(--border-strong);
+  transform: translateY(-2px);
+}
+
+/* image tile: the image scales inside the frame, the frame does not move */
+.tile { overflow: hidden; border-radius: var(--radius, 10px); }
+.tile img { transition: transform 500ms var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)); }
+.tile:hover img, .tile:focus-within img { transform: scale(1.04); }
+
+/* underline that draws from the left */
+.link-underline {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-size: 0% 1px;
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+  text-decoration: none;
+  transition: background-size var(--dur, 240ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.link-underline:hover, .link-underline:focus-visible { background-size: 100% 1px; }
+
+/* grayscale logo wall */
+.logo-wall img {
+  filter: grayscale(1);
+  opacity: 0.6;
+  transition:
+    filter  var(--dur, 240ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity var(--dur, 240ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.logo-wall img:hover { filter: none; opacity: 1; }
+
+/* ========================================================================
+   Media framing helpers
+   ======================================================================== */
+
+.media { overflow: hidden; border-radius: var(--radius, 10px); }
+.media > img, .media > video {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.media--16x9 { aspect-ratio: 16 / 9; }
+.media--4x3  { aspect-ratio: 4 / 3; }
+.media--4x5  { aspect-ratio: 4 / 5; }
+.media--1x1  { aspect-ratio: 1 / 1; }
+.media--21x9 { aspect-ratio: 21 / 9; }
+
+/* gradient scrim so overlaid text stays readable - a legitimate gradient */
+.media--scrim { position: relative; }
+.media--scrim::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, oklch(0 0 0 / 0.55), oklch(0 0 0 / 0) 60%);
+  pointer-events: none;
+}
+
+/* ========================================================================
+   Reduced motion. Reduced means REDUCED, not removed: opacity fades stay
+   (they do not trigger vestibular responses), movement goes.
+   ======================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* reveals: land immediately, never leave content invisible */
+  [data-reveal] { opacity: 1 !important; transform: none !important; }
+  .line-mask > span { transform: none !important; }
+
+  /* marquee: stop and let the user scroll it */
+  .marquee__track { animation: none !important; transform: none !important; }
+  .marquee {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+            mask-image: none;
+  }
+
+  /* parallax off entirely */
+  [data-parallax] { animation: none !important; transform: none !important; }
+
+  /* header still changes state, just without the slide */
+  .site-header[data-hide-on-scroll].is-hidden { transform: none; }
+
+  /* hover lifts flattened */
+  .btn:hover, .card:hover { transform: none; }
+  .tile:hover img { transform: none; }
+}

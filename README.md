@@ -39,6 +39,32 @@ python cicd-architect/scripts/detect_stack.py .          # human-readable
 python cicd-architect/scripts/detect_stack.py . --json   # machine-readable
 ```
 
+### `site-replicate`
+
+Rebuilds a site to match a reference URL instead of guessing at it. The agent measures the reference's rendered design system, writes it down as tokens, asks the user for the assets it cannot produce, rebuilds, then diffs its own build against the reference until the drift is gone.
+
+- Measures rather than describes: fonts, type scale, tracking, the color census weighted by painted area, border and radius ladders, shadows, spacing, transition and animation timings, keyframes, breakpoints, container widths
+- Catalogues every animation - scroll reveals with stagger, right-to-left marquees, parallax, header-on-scroll, hover magnitudes, text-mask reveals - with the measured duration and easing, and a reduced-motion answer for each
+- Two ways to be non-generic on color: exact lift, or a structural match that keeps the reference's lightness steps and accent chroma while rotating hue in OKLCH
+- A blocking asset-intake step: every request states the spec, why it is needed, where to put the file, and what it achieves - and never fabricates a photo, testimonial, or statistic to fill a slot
+- Draws the line between the design system (replicate) and the brand identity (replace), including webfont licensing
+
+Bundled scripts:
+
+| Script | What it does |
+|---|---|
+| `scripts/extract_tokens.js` | Runs in the page and emits the measured design system as JSON: tokens, keyframes, `@font-face` sources, and every image and video with its real dimensions and framing. |
+| `scripts/fidelity_audit.py` | Diffs reference tokens against build tokens across 14 categories and reports the drift. Parses hex, `rgb()`, `oklab()` and `oklch()`. |
+
+```bash
+mkdir -p capture && cp site-replicate/scripts/extract_tokens.js capture/
+browse goto https://example.com && browse eval ./capture/extract_tokens.js > ref.json
+browse goto http://localhost:3000 && browse eval ./capture/extract_tokens.js > build.json
+
+python site-replicate/scripts/fidelity_audit.py ref.json build.json
+python site-replicate/scripts/fidelity_audit.py ref.json build.json --palette-mode structural
+```
+
 ## Install
 
 Copy a skill into the skills directory:
@@ -55,9 +81,9 @@ Claude Code loads each skill's name and description at startup and reads the res
 
 ## Scripts
 
-Both scanners use the Python standard library only — no install step, and they run the same on Windows, macOS, and Linux. Python 3.8 or later, except `detect_stack.py`, which reads TOML natively on 3.11+ and degrades gracefully below that.
+Every Python script uses the standard library only — no install step, and they run the same on Windows, macOS, and Linux. Python 3.8 or later, except `detect_stack.py`, which reads TOML natively on 3.11+ and degrades gracefully below that. `extract_tokens.js` has no dependencies either; it runs in any browser page context.
 
-Exit codes: `0` clean, `1` findings, `2` usage error. All three support `--json` for piping into other tools or CI gates.
+Exit codes: `0` clean, `1` findings, `2` usage error. All four Python scripts support `--json` for piping into other tools or CI gates.
 
 ## Attribution
 
